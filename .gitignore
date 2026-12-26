@@ -68,5 +68,8 @@ Thumbs.db
 *.swp
 *~
 
-# Teamwork scratch runs (keep AGENTS.md in repo root)
-.agents/teamwork/
+# AI agent configs and instructions
+.agents/
+.gemini/
+/AGENTS.md
+/GEMINI.md
