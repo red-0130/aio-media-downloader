@@ -138,6 +138,22 @@ async def test_router_inspect_instagram_photo_carousel_auth_preserved():
 
 
 @pytest.mark.asyncio
+async def test_router_inspect_instagram_story_login_wall_is_auth_error():
+    """Story URL: gallery-dl 'user not found' + yt-dlp login wall must surface as AuthRequiredError."""
+    target_url = "https://www.instagram.com/stories/hieey_daily/4060515148086332788/"
+    gdl_err = ExtractionError("Requested user could not be found")
+    ytdlp_err = classify_error(
+        "ERROR: [instagram:story] 4060515148086332788: You need to log in to access this content. "
+        "Use --cookies-from-browser or --cookies for the authentication."
+    )
+    assert isinstance(ytdlp_err, AuthRequiredError)
+    with patch("app.services.gallerydl_service.inspect_url", new_callable=AsyncMock, side_effect=gdl_err), \
+         patch("app.services.ytdlp_service.inspect_url", new_callable=AsyncMock, side_effect=ytdlp_err):
+        with pytest.raises(AuthRequiredError):
+            await router.inspect(target_url)
+
+
+@pytest.mark.asyncio
 async def test_router_inspect_instagram_photo_carousel_generic_error_converted_to_auth():
     """Verify that when gallery-dl returns 'no media items' and yt-dlp fails with 'no video formats',
     router detects that Instagram photo post requires cookies and raises AuthRequiredError."""

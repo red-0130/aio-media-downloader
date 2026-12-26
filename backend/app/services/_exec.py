@@ -107,6 +107,8 @@ def classify_error(
             "sign in to",
             "login required",
             "login_required",
+            "need to log in",
+            "--cookies-from-browser or --cookies",
             "login page",
             "redirect to login",
             "accounts/login",
