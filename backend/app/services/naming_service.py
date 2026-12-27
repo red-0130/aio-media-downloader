@@ -128,16 +128,22 @@ def format_instagram_filename(
     media_id: str | None,
     title: str | None,
     ext: str = "mp4",
+    platform: str = "instagram",
 ) -> str:
-    """Format Instagram filename according to project specifications.
+    """Format social media filename (Instagram / Twitter) using the Instagram convention.
 
     Format: <username>_<YYYYMMDD>_<ORIGINAL_NAME_FIRST>.<ext>
     Fallbacks:
       - <username>_<id>.<ext>
       - <username>_<title>.<ext>
-      - instagram_<id>.<ext>
+      - <platform>_<id>.<ext>
+      - <username>_media.<ext>
+      - <platform>_media.<ext>
     """
     clean_ext = _clean_extension(ext, "mp4")
+    clean_platform = sanitize_filename(platform).lower() if platform else "instagram"
+    if clean_platform == "download":
+        clean_platform = "instagram"
     clean_user = sanitize_filename(username) if username else None
     if clean_user == "download":
         clean_user = None
@@ -164,13 +170,13 @@ def format_instagram_filename(
     # Fallback 2: <username>_<title>.<ext>
     elif clean_user and clean_title:
         stem = f"{clean_user}_{clean_title}"
-    # Fallback 3: instagram_<id>.<ext>
+    # Fallback 3: <platform>_<id>.<ext>
     elif clean_id:
-        stem = f"instagram_{clean_id}"
+        stem = f"{clean_platform}_{clean_id}"
     elif clean_user:
         stem = f"{clean_user}_media"
     else:
-        stem = "instagram_media"
+        stem = f"{clean_platform}_media"
 
     # Ensure total generated filename (including extension) does not exceed 255 bytes
     # (POSIX NAME_MAX), enforcing a byte budget for the stem (max 240 bytes).
@@ -178,7 +184,7 @@ def format_instagram_filename(
     max_stem_bytes = max(1, min(240, 255 - ext_bytes))
     stem = _truncate_to_bytes(stem, max_bytes=max_stem_bytes)
     if not stem:
-        stem = "instagram_media"
+        stem = f"{clean_platform}_media"
 
     return f"{stem}.{clean_ext}"
 

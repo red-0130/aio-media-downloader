@@ -119,6 +119,45 @@ def test_instagram_filename_missing_username_fallback_to_id():
     assert filename == "instagram_99887766.jpg"
 
 
+def test_twitter_filename_using_instagram_convention():
+    assert (
+        format_instagram_filename(
+            username="digital_artist",
+            date_str="2024-05-14 14:00:00",
+            original_name_first="art_concept_1",
+            media_id="1789098765432109876",
+            title="Comic concept",
+            ext="jpg",
+            platform="twitter",
+        )
+        == "digital_artist_20240514_art_concept_1.jpg"
+    )
+    assert (
+        format_instagram_filename(
+            username=None,
+            date_str=None,
+            original_name_first=None,
+            media_id="1789456123",
+            title="Untitled",
+            ext="mp4",
+            platform="twitter",
+        )
+        == "twitter_1789456123.mp4"
+    )
+    assert (
+        format_instagram_filename(
+            username=None,
+            date_str=None,
+            original_name_first=None,
+            media_id=None,
+            title=None,
+            ext="mp4",
+            platform="twitter",
+        )
+        == "twitter_media.mp4"
+    )
+
+
 def test_standard_filename_prioritizes_source_title():
     filename = format_standard_filename(
         title="Awesome Song [Official Video] 4K",

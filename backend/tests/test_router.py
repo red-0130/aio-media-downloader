@@ -501,31 +501,31 @@ async def test_download_multiple_files_unbundled_when_package_as_zip_false(temp_
 
 
 @pytest.mark.asyncio
-async def test_download_twitter_hashtag_title_retains_hash_and_encodes_url(temp_environment):
+async def test_download_hashtag_title_retains_hash_and_encodes_url(temp_environment):
     """Regression Test (R1 & R2):
 
     Verify router.download retains leading '#' in filename and percent-encodes '%23'
-    in download_url for Twitter posts with text starting with '#'.
+    in download_url for standard-naming posts with text starting with '#'.
     """
-    task_id = "twitter-hashtag-test-123"
+    task_id = "hashtag-test-123"
     downloads_dir = temp_environment["downloads_dir"]
     task_dir = downloads_dir / task_id
     task_dir.mkdir(parents=True, exist_ok=True)
 
-    fake_file = task_dir / "raw_twitter_video.mp4"
-    fake_file.write_bytes(b"twitter test stream")
+    fake_file = task_dir / "raw_video.mp4"
+    fake_file.write_bytes(b"test video stream")
 
-    with patch("app.services.gallerydl_service.download_items", new_callable=AsyncMock) as mock_down:
+    with patch("app.services.ytdlp_service.download_media", new_callable=AsyncMock) as mock_down:
         mock_down.return_value = [fake_file]
 
         hashtag_title = "#Umingle #Ometv #Monkeyapp #Omegle #CSL"
         req = DownloadRequest(
-            url="https://x.com/CSLfrreac/status/2121343870013222933?a=UXOELjiUHqCARzEpBGU&s=20",
+            url="https://www.tiktok.com/@CSLfrreac/video/2121343870013222933",
             package_as_zip=False,
             metadata={
                 "id": "2121343870013222933",
                 "title": hashtag_title,
-                "platform": "twitter",
+                "platform": "tiktok",
             },
         )
 
@@ -543,6 +543,154 @@ async def test_download_twitter_hashtag_title_retains_hash_and_encodes_url(temp_
         assert "#" not in result.download_url
         assert "%23" in result.download_url
         assert result.download_url == f"/api/files/{task_id}/{quote(result.filename)}"
+
+
+def test_extract_twitter_username_from_url():
+    """Verify Twitter/X handle extraction across domains and reserved paths."""
+    assert router._extract_twitter_username_from_url("https://twitter.com/jack/status/20") == "jack"
+    assert router._extract_twitter_username_from_url("https://x.com/CSLfrreac/status/123?s=20") == "CSLfrreac"
+    assert router._extract_twitter_username_from_url("https://mobile.x.com/digital_artist/status/456") == "digital_artist"
+    assert router._extract_twitter_username_from_url("https://x.com/i/status/123456") is None
+    assert router._extract_twitter_username_from_url("https://x.com/explore") is None
+    assert router._extract_twitter_username_from_url("https://notx.com/fakeuser/status/123") is None
+
+
+def test_normalize_twitter_metadata_prefers_handle():
+    """Verify Twitter metadata normalization prefers @handle over display name."""
+    ytdlp_data = {
+        "id": "1789456123987",
+        "title": "Breaking clip",
+        "uploader": "Tech News Official",
+        "uploader_id": "technews",
+        "upload_date": "20240514",
+        "formats": [{"format_id": "best", "ext": "mp4", "height": 720, "vcodec": "h264"}],
+    }
+    res_yt = router._normalize_ytdlp_metadata(
+        "https://x.com/technews/status/1789456123987/video/1", "twitter", ytdlp_data
+    )
+    assert res_yt.uploader == "technews"
+
+    gdl_data = [
+        {
+            "tweet_id": "1789456123999",
+            "author": {"name": "digital_artist", "nick": "Digital Artist Display"},
+            "user": {"name": "retweeter_handle", "nick": "Retweeter"},
+            "date": "2024-05-14 14:00:00",
+            "extension": "jpg",
+            "url": "https://pbs.twimg.com/media/comic_panel1.jpg",
+        }
+    ]
+    res_gdl = router._normalize_gallerydl_metadata(
+        "https://x.com/digital_artist/status/1789456123999/photo/1", "twitter", gdl_data
+    )
+    assert res_gdl.uploader == "digital_artist"
+    assert res_gdl.original_name_first == "1789456123999"
+
+
+@pytest.mark.asyncio
+async def test_download_twitter_single_video_instagram_naming(temp_environment):
+    """Verify Twitter single video follows Instagram <handle>_<YYYYMMDD>_<orig>.<ext> naming."""
+    task_id = "twitter-video-naming-1"
+    task_dir = temp_environment["downloads_dir"] / task_id
+    task_dir.mkdir(parents=True, exist_ok=True)
+    fake_file = task_dir / "raw_video.mp4"
+    fake_file.write_bytes(b"twitter video")
+
+    with patch("app.services.ytdlp_service.download_media", new_callable=AsyncMock) as mock_down:
+        mock_down.return_value = [fake_file]
+        req = DownloadRequest(
+            url="https://x.com/technews/status/1789456123987/video/1",
+            package_as_zip=False,
+            metadata={
+                "id": "1789456123987",
+                "uploader": "Tech News Display",
+                "uploader_id": "technews",
+                "upload_date": "20240514",
+                "original_name_first": "1789456123987",
+            },
+        )
+        result = await router.download(task_id, req)
+
+    assert result.filename == "technews_20240514_1789456123987.mp4"
+    assert Path(result.file_path).exists()
+
+
+@pytest.mark.asyncio
+async def test_download_twitter_multi_photo_instagram_naming(temp_environment):
+    """Verify Twitter multi-photo gallery follows Instagram naming per item."""
+    task_id = "twitter-gallery-naming-1"
+    task_dir = temp_environment["downloads_dir"] / task_id
+    task_dir.mkdir(parents=True, exist_ok=True)
+    f1 = task_dir / "panel_1.jpg"
+    f2 = task_dir / "panel_2.jpg"
+    f1.write_bytes(b"img1")
+    f2.write_bytes(b"img2")
+
+    with patch("app.services.gallerydl_service.download_items", new_callable=AsyncMock) as mock_down:
+        mock_down.return_value = [f1, f2]
+        req = DownloadRequest(
+            url="https://x.com/digital_artist/status/1789456123999/photo/1",
+            package_as_zip=False,
+            metadata={
+                "id": "1789456123999",
+                "author": {"name": "digital_artist", "nick": "Digital Artist"},
+                "date": "2024-05-14 14:00:00",
+                "items": [
+                    {"index": 0, "original_name_first": "panel_1", "date": "20240514"},
+                    {"index": 1, "original_name_first": "panel_2", "date": "20240514"},
+                ],
+            },
+        )
+        result = await router.download(task_id, req)
+
+    assert result.files is not None
+    assert [f.filename for f in result.files] == [
+        "digital_artist_20240514_panel_1.jpg",
+        "digital_artist_20240514_panel_2.jpg",
+    ]
+
+
+@pytest.mark.asyncio
+async def test_download_twitter_missing_metadata_fallback(temp_environment):
+    """Verify Twitter probes inspect when metadata omitted, and falls back to URL handle or twitter_user."""
+    from datetime import datetime, timezone
+
+    today = datetime.now(timezone.utc).strftime("%Y%m%d")
+
+    # Case 1: URL has handle, inspect fails
+    task_id_1 = "twitter-fallback-handle"
+    task_dir_1 = temp_environment["downloads_dir"] / task_id_1
+    task_dir_1.mkdir(parents=True, exist_ok=True)
+    raw_1 = task_dir_1 / "clip.mp4"
+    raw_1.write_bytes(b"vid1")
+
+    with (
+        patch("app.services.gallerydl_service.download_items", new_callable=AsyncMock, return_value=[raw_1]),
+        patch("app.services.router.inspect", new_callable=AsyncMock, side_effect=RuntimeError("boom")) as mock_inspect,
+    ):
+        res_1 = await router.download(
+            task_id_1,
+            DownloadRequest(url="https://x.com/jack/status/20", package_as_zip=False),
+        )
+        assert mock_inspect.await_count == 1
+    assert res_1.filename == f"jack_{today}_clip.mp4"
+
+    # Case 2: URL has reserved path (/i/status/), inspect fails -> twitter_user fallback
+    task_id_2 = "twitter-fallback-reserved"
+    task_dir_2 = temp_environment["downloads_dir"] / task_id_2
+    task_dir_2.mkdir(parents=True, exist_ok=True)
+    raw_2 = task_dir_2 / "clip.mp4"
+    raw_2.write_bytes(b"vid2")
+
+    with (
+        patch("app.services.gallerydl_service.download_items", new_callable=AsyncMock, return_value=[raw_2]),
+        patch("app.services.router.inspect", new_callable=AsyncMock, side_effect=RuntimeError("boom")),
+    ):
+        res_2 = await router.download(
+            task_id_2,
+            DownloadRequest(url="https://x.com/i/status/20", package_as_zip=False),
+        )
+    assert res_2.filename == f"twitter_user_{today}_clip.mp4"
 
 
 def test_normalize_gallerydl_metadata_extracts_content_hashtag():

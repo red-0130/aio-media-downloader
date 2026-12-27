@@ -153,12 +153,52 @@ def _extract_instagram_username_from_url(url: str) -> str | None:
     return None
 
 
+_SOCIAL_NAMING_PLATFORMS = ("instagram", "twitter")
+_TWITTER_RESERVED_PATHS = frozenset(
+    {
+        "i",
+        "home",
+        "explore",
+        "search",
+        "intent",
+        "share",
+        "hashtag",
+        "settings",
+        "messages",
+        "notifications",
+        "compose",
+        "status",
+    }
+)
+
+
+def _extract_twitter_username_from_url(url: str) -> str | None:
+    """Extract Twitter/X username handle from URL if present."""
+    match = re.search(
+        r"(?:^|[/.])(?:twitter|x)\.com/([A-Za-z0-9_]+)(?:/|\?|$)",
+        url,
+        re.IGNORECASE,
+    )
+    if match:
+        user = match.group(1)
+        if user.lower() not in _TWITTER_RESERVED_PATHS:
+            return user
+    return None
+
+
 def _normalize_ytdlp_metadata(url: str, platform: str, data: dict[str, Any]) -> InspectResponse:
     """Transform yt-dlp metadata dictionary into unified InspectResponse."""
     media_id = str(data.get("id") or "media")
     title = data.get("title") or f"{platform.capitalize()} media"
     if platform == "instagram":
         uploader = data.get("channel") or data.get("uploader") or data.get("creator")
+    elif platform == "twitter":
+        uploader = (
+            data.get("uploader_id")
+            or data.get("channel")
+            or data.get("uploader")
+            or data.get("creator")
+        )
     else:
         uploader = data.get("uploader") or data.get("channel") or data.get("creator")
     thumbnail = data.get("thumbnail")
@@ -274,20 +314,37 @@ def _normalize_gallerydl_metadata(
     """Transform gallery-dl metadata list into unified InspectResponse."""
     first = items_data[0] if items_data else {}
     media_id = str(first.get("post_id") or first.get("id") or first.get("tweet_id") or "post")
-    author_val = (
-        first.get("user")
-        or first.get("username")
-        or first.get("author")
-        or first.get("account")
-        or first.get("channel")
-    )
-    if isinstance(author_val, dict):
-        uploader = (
-            author_val.get("nick")
-            or author_val.get("name")
-            or author_val.get("username")
-            or None
+    if platform == "twitter":
+        author_val = (
+            first.get("author")
+            or first.get("user")
+            or first.get("username")
+            or first.get("account")
+            or first.get("channel")
         )
+    else:
+        author_val = (
+            first.get("user")
+            or first.get("username")
+            or first.get("author")
+            or first.get("account")
+            or first.get("channel")
+        )
+    if isinstance(author_val, dict):
+        if platform == "twitter":
+            uploader = (
+                author_val.get("name")
+                or author_val.get("username")
+                or author_val.get("nick")
+                or None
+            )
+        else:
+            uploader = (
+                author_val.get("nick")
+                or author_val.get("name")
+                or author_val.get("username")
+                or None
+            )
     elif author_val:
         uploader = str(author_val)
     else:
@@ -306,6 +363,7 @@ def _normalize_gallerydl_metadata(
         or first.get("filename")
         or first.get("original_filename")
         or first.get("post_id")
+        or first.get("tweet_id")
     )
 
     # Detect media type
@@ -520,8 +578,8 @@ async def _correlate_and_rename(
     elif getattr(request, "metadata", None) and isinstance(request.metadata, dict):
         meta_dict = request.metadata
 
-    # If metadata is missing for Instagram, probe inspect info reusing validated context
-    if not meta_dict and ctx.platform == "instagram":
+    # If metadata is missing for Instagram/Twitter, probe inspect info reusing validated context
+    if not meta_dict and ctx.platform in _SOCIAL_NAMING_PLATFORMS:
         try:
             inspected = await inspect(
                 ctx.clean_url,
@@ -533,21 +591,46 @@ async def _correlate_and_rename(
         except Exception:
             pass
 
-    uploader = (
-        meta_dict.get("uploader")
+    raw_uploader = (
+        (meta_dict.get("uploader_id") if ctx.platform == "twitter" else None)
+        or meta_dict.get("uploader")
         or meta_dict.get("username")
         or meta_dict.get("user")
         or meta_dict.get("channel")
         or meta_dict.get("author")
-        or (ctx.platform == "instagram" and _extract_instagram_username_from_url(ctx.clean_url))
-        or ("instagram_user" if ctx.platform == "instagram" else None)
+    )
+    if isinstance(raw_uploader, dict):
+        raw_uploader = (
+            raw_uploader.get("name")
+            or raw_uploader.get("username")
+            or raw_uploader.get("nick")
+            if ctx.platform == "twitter"
+            else raw_uploader.get("nick")
+            or raw_uploader.get("name")
+            or raw_uploader.get("username")
+        )
+    url_username = (
+        _extract_instagram_username_from_url(ctx.clean_url)
+        if ctx.platform == "instagram"
+        else _extract_twitter_username_from_url(ctx.clean_url)
+        if ctx.platform == "twitter"
+        else None
+    )
+    uploader = (
+        raw_uploader
+        or url_username
+        or (f"{ctx.platform}_user" if ctx.platform in _SOCIAL_NAMING_PLATFORMS else None)
     )
     date_val = (
         meta_dict.get("date")
         or meta_dict.get("upload_date")
         or meta_dict.get("timestamp")
         or meta_dict.get("created_at")
-        or (datetime.now(timezone.utc).strftime("%Y%m%d") if ctx.platform == "instagram" else None)
+        or (
+            datetime.now(timezone.utc).strftime("%Y%m%d")
+            if ctx.platform in _SOCIAL_NAMING_PLATFORMS
+            else None
+        )
     )
     orig_name_first = (
         meta_dict.get("original_name_first")
@@ -558,6 +641,7 @@ async def _correlate_and_rename(
         meta_dict.get("id")
         or meta_dict.get("media_id")
         or meta_dict.get("post_id")
+        or meta_dict.get("tweet_id")
         or task_id
     )
     title = meta_dict.get("title") or (downloaded_files[0].stem if downloaded_files else "media")
@@ -635,7 +719,7 @@ async def _correlate_and_rename(
             or (f"item_{idx+1}" if len(downloaded_files) > 1 else "media")
         )
 
-        if ctx.platform == "instagram":
+        if ctx.platform in _SOCIAL_NAMING_PLATFORMS:
             candidate_name = naming_service.format_instagram_filename(
                 username=uploader,
                 date_str=item_date,
@@ -643,6 +727,7 @@ async def _correlate_and_rename(
                 media_id=str(media_id),
                 title=title,
                 ext=file_ext,
+                platform=ctx.platform,
             )
         else:
             candidate_name = naming_service.format_standard_filename(

@@ -176,7 +176,7 @@ async def test_twitter_multi_photo_autozip_standard_naming(
     mock_bin_path: Path,
     isolated_env: dict[str, Path],
 ):
-    """Verify Twitter 4-image tweet downloads all photos and bundles into ZIP with sanitized naming."""
+    """Verify Twitter 4-image tweet downloads all photos and bundles into ZIP with Instagram-style naming."""
     url = "https://twitter.com/digital_artist/status/1789098765432109876/photo/1"
 
     # Step 1: Inspect
@@ -203,7 +203,9 @@ async def test_twitter_multi_photo_autozip_standard_naming(
 
     with zipfile.ZipFile(io.BytesIO(resp_file.content)) as zf:
         names = zf.namelist()
-        assert len(names) == 4
+        assert sorted(names) == [
+            f"digital_artist_20240514_art_concept_{i}.jpg" for i in range(1, 5)
+        ]
         for name in names:
             assert not any(c in name for c in r'/\:*?"<>|')
 
